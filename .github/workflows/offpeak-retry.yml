@@ -33,6 +33,8 @@ jobs:
       - name: rolling macos-lab-wide broker
         run: |
           set -u
+          set +e
+          set +o pipefail
           core_ref="6a8a3639b16b2bae452034e3701b03d8d9a4b111"
           wide="macos-lab-wide.yml"
           start=$SECONDS
@@ -40,7 +42,8 @@ jobs:
           max_dispatch=40
           while [ $((SECONDS - start)) -lt 19800 ]; do
             echo "=== broker tick $(date -u '+%Y-%m-%d %H:%M:%S') UTC ==="
-            runs=$(gh api "repos/$REPO/actions/workflows/$wide/runs?per_page=80")
+            runs=$(gh api "repos/$REPO/actions/workflows/$wide/runs?per_page=80" 2>/dev/null || true)
+            if [ -z "$runs" ]; then runs='{"workflow_runs":[]}'; fi
             ok=$(echo "$runs" | jq '[.workflow_runs[] | select(.conclusion=="success")] | length')
             if [ "${ok:-0}" -ge 1 ]; then
               echo "SUCCESS: macos-lab-wide finished. Broker done."
