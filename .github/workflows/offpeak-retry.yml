@@ -44,18 +44,18 @@ jobs:
             echo "=== broker tick $(date -u '+%Y-%m-%d %H:%M:%S') UTC ==="
             runs=$(gh api "repos/$REPO/actions/workflows/$wide/runs?per_page=80" 2>/dev/null || true)
             if [ -z "$runs" ]; then runs='{"workflow_runs":[]}'; fi
-            ok=$(echo "$runs" | jq '[.workflow_runs[] | select(.conclusion=="success")] | length')
+            ok=$(echo "$runs" | jq '[.workflow_runs[]? | select(.conclusion=="success")] | length')
             if [ "${ok:-0}" -ge 1 ]; then
               echo "SUCCESS: macos-lab-wide finished. Broker done."
               exit 0
             fi
-            building=$(echo "$runs" | jq '[.workflow_runs[] | select(.status=="in_progress")] | length')
+            building=$(echo "$runs" | jq '[.workflow_runs[]? | select(.status=="in_progress")] | length')
             if [ "${building:-0}" -ge 1 ]; then
               echo "INFO: a wide run is building; holding new tickets."
               sleep 600
               continue
             fi
-            live=$(echo "$runs" | jq '[.workflow_runs[] | select(.status=="queued")] | length')
+            live=$(echo "$runs" | jq '[.workflow_runs[]? | select(.status=="queued")] | length')
             need=$((4 - ${live:-0}))
             if [ "$need" -lt 0 ]; then need=0; fi
             if [ "$need" -gt $((max_dispatch - dispatched)) ]; then
