@@ -1,33 +1,36 @@
 name: overnight-retry
 
-# 低峰期自动重试 package 构建（runner 容量不足时排队被取消的应对）
+# Retry package builds during off-peak hours (auto retry when runner queue cancels)
 on:
   schedule:
-      - cron: "10 21 * * *"    # UTC 21:10 = 北京 05:10
-          - cron: "40 22 * * *"    # UTC 22:40 = 北京 06:40
-            workflow_dispatch:
+    - cron: "10 21 * * *"
+    - cron: "40 22 * * *"
+  workflow_dispatch:
 
-            jobs:
-              retry:
-                  runs-on: ubuntu-latest
-                      steps:
-                        - name: trigger package workflow
-                                  env:
-                                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                                            run: |
-                                                count=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs?per_page=30&status=success" | jq '[.workflow_runs[] | select(.name=="package")]' | jq length)
-                                                          echo "successful package runs: $count"
-                                                          if [ "$count" -gt 0 ]; then
-                                                            echo "Already succeeded, skip."
-                                                            exit 0
-                                                          fi
-                                                          gh api -X POST "repos/${{ github.repository }}/actions/workflows/package.yml/dispatches" \
-                                                            -f ref='dsh-dual-oclike' \
-                                                            -f 'inputs[os]'=macos \
-                                                            -f 'inputs[page_size]'=16k \
-                                                            -f 'inputs[ram]'=12gb \
-                                                            -f 'inputs[unixnu_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
-                                                            -f 'inputs[data_size_gib]'=140 \
-                                                            -f 'inputs[unique_chip_id]'=7c4e91d2 \
-                                                            -f 'inputs[init_data]'=true
-                                                
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: trigger package workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          count=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs?per_page=30" | jq '[.workflow_runs[] | select(.name=="package" and .conclusion=="success")]' | jq length)
+          echo "successful package runs: $count"
+          if [ "$count" -gt 0 ]; then
+            echo "Already succeeded, skip."
+            exit 0
+          fi
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/package.yml/dispatches" \
+            -f ref='dsh-dual-oclike' \
+            -f 'inputs[os]'=macos \
+            -f 'inputs[page_size]'=16k \
+            -f 'inputs[ram]'=12gb \
+            -f 'inputs[unixnu_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
+            -f 'inputs[data_size_gib]'=140 \
+            -f 'inputs[unique_chip_id]'=7c4e91d2 \
+            -f 'inputs[init_data]'=true
