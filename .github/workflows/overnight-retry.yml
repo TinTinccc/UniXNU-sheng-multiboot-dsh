@@ -1,10 +1,13 @@
-name: overnight-retry
+name: offpeak-retry
 
-# Retry package build during off-peak hours (runner capacity workaround)
+# 错峰自动重试 package 构建（macOS arm64 runner 容量不足，排队 15 分钟即被取消）
+# 低峰时段 = 美国深夜 = 北京上午/下午（UTC 03:00-08:00）
 on:
   schedule:
-    - cron: "10 21 * * *"
-    - cron: "40 22 * * *"
+    - cron: "30 3 * * *"
+    - cron: "0 5 * * *"
+    - cron: "30 6 * * *"
+    - cron: "0 8 * * *"
   workflow_dispatch:
 
 permissions:
@@ -15,14 +18,14 @@ jobs:
   retry:
     runs-on: ubuntu-latest
     steps:
-      - name: trigger package workflow
+      - name: trigger package workflow if not yet successful
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          count=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs?per_page=30" | jq '[.workflow_runs[] | select(.name=="package" and .conclusion=="success")]' | jq length)
-          echo "successful package runs: $count"
-          if [ "$count" -gt 0 ]; then
-            echo "Already succeeded, skip."
+          ok=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs?per_page=40" | jq '[.workflow_runs[] | select(.name=="package" and .conclusion=="success")]' | jq length)
+          echo "successful package runs so far: $ok"
+          if [ "$ok" -gt 0 ]; then
+            echo "Already built successfully. Nothing to do."
             exit 0
           fi
           gh api -X POST "repos/${{ github.repository }}/actions/workflows/package.yml/dispatches" \
