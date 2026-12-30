@@ -1,6 +1,6 @@
 name: overnight-retry
 
-# Retry package builds during off-peak hours (auto retry when runner queue cancels)
+# Retry package build during off-peak hours (runner capacity workaround)
 on:
   schedule:
     - cron: "10 21 * * *"
