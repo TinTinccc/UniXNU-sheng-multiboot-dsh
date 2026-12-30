@@ -1,7 +1,11 @@
 name: offpeak-retry
 
-# 错峰自动重试 package 和 macos-lab 构建（macOS arm64 runner 容量不足时排队 15 分钟被取消）
-# 低峰 = 美国深夜 = 北京上午/下午（UTC 03:00-08:00）
+# Rolling broker on ubuntu: keeps up to 4 parallel queue tickets alive in the
+# macos-26 hosted runner pool by repeatedly dispatching "sheng macOS lab wide"
+# (macos-lab-wide.yml, no-concurrency variant). Tickets auto-cancel after
+# ~15 min of queueing, so they are refreshed every 10 min until one latches
+# a runner and finishes the root image build.
+
 on:
   schedule:
     - cron: "30 3 * * *"
@@ -14,42 +18,61 @@ permissions:
   actions: write
   contents: read
 
+concurrency:
+  group: offpeak-broker
+  cancel-in-progress: true
+
 jobs:
-  retry:
+  broker:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
     steps:
-      - name: dispatch package if not yet successful
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: rolling macos-lab-wide broker
         run: |
-          ok=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/package.yml/runs?per_page=40" | jq '[.workflow_runs[] | select(.conclusion=="success")]' | jq length)
-          echo "package success count: $ok"
-          if [ "$ok" -eq 0 ]; then
-            gh api -X POST "repos/${{ github.repository }}/actions/workflows/package.yml/dispatches" \
-              -f ref='dsh-dual-oclike' \
-              -f 'inputs[os]'=macos \
-              -f 'inputs[page_size]'=16k \
-              -f 'inputs[ram]'=12gb \
-              -f 'inputs[unixnu_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
-              -f 'inputs[data_size_gib]'=140 \
-              -f 'inputs[unique_chip_id]'=7c4e91d2 \
-              -f 'inputs[init_data]'=true
-          else
-            echo "package already built, skip"
-          fi
-      - name: dispatch macos-lab if not yet successful
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ok=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/macos-lab.yml/runs?per_page=40" | jq '[.workflow_runs[] | select(.conclusion=="success")]' | jq length)
-          echo "macos-lab success count: $ok"
-          if [ "$ok" -eq 0 ]; then
-            gh api -X POST "repos/${{ github.repository }}/actions/workflows/macos-lab.yml/dispatches" \
-              -f ref='dsh-dual-oclike' \
-              -f 'inputs[core_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
-              -f 'inputs[page_size]'=16k \
-              -f 'inputs[ram]'=12gb \
-              -f 'inputs[root_storage]'=true
-          else
-            echo "macos-lab already built, skip"
-          fi
+          set -u
+          core_ref="6a8a3639b16b2bae452034e3701b03d8d9a4b111"
+          wide="macos-lab-wide.yml"
+          start=$SECONDS
+          dispatched=0
+          max_dispatch=40
+          while [ $((SECONDS - start)) -lt 19800 ]; do
+            echo "=== broker tick $(date -u '+%Y-%m-%d %H:%M:%S') UTC ==="
+            runs=$(gh api "repos/$REPO/actions/workflows/$wide/runs?per_page=80")
+            ok=$(echo "$runs" | jq '[.workflow_runs[] | select(.conclusion=="success")] | length')
+            if [ "${ok:-0}" -ge 1 ]; then
+              echo "SUCCESS: macos-lab-wide finished. Broker done."
+              exit 0
+            fi
+            building=$(echo "$runs" | jq '[.workflow_runs[] | select(.status=="in_progress")] | length')
+            if [ "${building:-0}" -ge 1 ]; then
+              echo "INFO: a wide run is building; holding new tickets."
+              sleep 600
+              continue
+            fi
+            live=$(echo "$runs" | jq '[.workflow_runs[] | select(.status=="queued")] | length')
+            need=$((4 - ${live:-0}))
+            if [ "$need" -lt 0 ]; then need=0; fi
+            if [ "$need" -gt $((max_dispatch - dispatched)) ]; then
+              need=$((max_dispatch - dispatched))
+            fi
+            echo "live=$live need=$need dispatched=$dispatched/$max_dispatch"
+            i=0
+            while [ "$i" -lt "$need" ]; do
+              if gh api -X POST "repos/$REPO/actions/workflows/$wide/dispatches" \
+                   -f ref='dsh-dual-oclike' \
+                   -f 'inputs[core_ref]'="$core_ref" \
+                   -f 'inputs[page_size]'=16k \
+                   -f 'inputs[ram]'=12gb \
+                   -f 'inputs[root_storage]'=true; then
+                dispatched=$((dispatched+1))
+                echo "ticket #$dispatched dispatched"
+              fi
+              i=$((i+1))
+              sleep 2
+            done
+            sleep 600
+          done
+          echo "Broker window elapsed. Next cron tick restarts it."
