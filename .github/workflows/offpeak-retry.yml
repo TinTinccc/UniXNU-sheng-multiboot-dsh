@@ -8,10 +8,8 @@ name: offpeak-retry
 
 on:
   schedule:
-    - cron: "30 3 * * *"
-    - cron: "0 5 * * *"
-    - cron: "30 6 * * *"
-    - cron: "0 8 * * *"
+    # restart broker every 2h around the clock (each window 5.5h, overlap ok; concurrency auto-cancels previous)
+    - cron: "0 */2 * * *"
   workflow_dispatch:
 
 permissions:
