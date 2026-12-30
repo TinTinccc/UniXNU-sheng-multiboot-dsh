@@ -1,6 +1,6 @@
 name: offpeak-retry
 
-# 错峰自动重试 package 构建（macOS arm64 runner 容量不足时排队 15 分钟被取消）
+# 错峰自动重试 package 和 macos-lab 构建（macOS arm64 runner 容量不足时排队 15 分钟被取消）
 # 低峰 = 美国深夜 = 北京上午/下午（UTC 03:00-08:00）
 on:
   schedule:
@@ -18,22 +18,38 @@ jobs:
   retry:
     runs-on: ubuntu-latest
     steps:
-      - name: trigger package workflow if not yet successful
+      - name: dispatch package if not yet successful
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ok=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs?per_page=40" | jq '[.workflow_runs[] | select(.name=="package" and .conclusion=="success")]' | jq length)
-          echo "successful package runs so far: $ok"
-          if [ "$ok" -gt 0 ]; then
-            echo "Already built successfully. Nothing to do."
-            exit 0
+          ok=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/package.yml/runs?per_page=40" | jq '[.workflow_runs[] | select(.conclusion=="success")]' | jq length)
+          echo "package success count: $ok"
+          if [ "$ok" -eq 0 ]; then
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/package.yml/dispatches" \
+              -f ref='dsh-dual-oclike' \
+              -f 'inputs[os]'=macos \
+              -f 'inputs[page_size]'=16k \
+              -f 'inputs[ram]'=12gb \
+              -f 'inputs[unixnu_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
+              -f 'inputs[data_size_gib]'=140 \
+              -f 'inputs[unique_chip_id]'=7c4e91d2 \
+              -f 'inputs[init_data]'=true
+          else
+            echo "package already built, skip"
           fi
-          gh api -X POST "repos/${{ github.repository }}/actions/workflows/package.yml/dispatches" \
-            -f ref='dsh-dual-oclike' \
-            -f 'inputs[os]'=macos \
-            -f 'inputs[page_size]'=16k \
-            -f 'inputs[ram]'=12gb \
-            -f 'inputs[unixnu_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
-            -f 'inputs[data_size_gib]'=140 \
-            -f 'inputs[unique_chip_id]'=7c4e91d2 \
-            -f 'inputs[init_data]'=true
+      - name: dispatch macos-lab if not yet successful
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ok=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/macos-lab.yml/runs?per_page=40" | jq '[.workflow_runs[] | select(.conclusion=="success")]' | jq length)
+          echo "macos-lab success count: $ok"
+          if [ "$ok" -eq 0 ]; then
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/macos-lab.yml/dispatches" \
+              -f ref='dsh-dual-oclike' \
+              -f 'inputs[core_ref]'=6a8a3639b16b2bae452034e3701b03d8d9a4b111 \
+              -f 'inputs[page_size]'=16k \
+              -f 'inputs[ram]'=12gb \
+              -f 'inputs[root_storage]'=true
+          else
+            echo "macos-lab already built, skip"
+          fi
