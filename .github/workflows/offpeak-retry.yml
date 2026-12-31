@@ -8,8 +8,8 @@ name: offpeak-retry
 
 on:
   schedule:
-    # restart broker every 2h around the clock (each window 5.5h, overlap ok; concurrency auto-cancels previous)
-    - cron: "0 */2 * * *"
+    # broker at golden-window hours only (UTC 1/3/5/7; macos-26 latch odds best in US night). Avoid all-day crons - GitHub disabled this fork once for compute waste (2026-12-30), re-enabled manually.
+    - cron: "0 1,3,5,7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
           wide="macos-lab-wide.yml"
           start=$SECONDS
           dispatched=0
-          max_dispatch=40
+          max_dispatch=20
           while [ $((SECONDS - start)) -lt 19800 ]; do
             echo "=== broker tick $(date -u '+%Y-%m-%d %H:%M:%S') UTC ==="
             runs=$(gh api "repos/$REPO/actions/workflows/$wide/runs?per_page=80" 2>/dev/null || true)
